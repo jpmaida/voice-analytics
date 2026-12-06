@@ -23,6 +23,9 @@ class AudioSettings:
     pitch_fmin_hz: float = 65.0
     pitch_fmax_hz: float = 800.0
 
+    pitch_confidence_threshold: float = 0.80
+    pitch_min_reliable_frames: int = 5
+
     # Optional denoising settings
     deepfilter_attenuation_limit_db: float | None = 12.0
 

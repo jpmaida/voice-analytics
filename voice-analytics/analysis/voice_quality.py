@@ -17,7 +17,6 @@ def extract_voice_quality(samples: np.ndarray, sample_rate: int) -> dict:
 
     try:
         sound = parselmouth.Sound(samples.astype(float), sampling_frequency=sample_rate)
-        pitch = sound.to_pitch()
         point_process = parselmouth.praat.call(
             sound, "To PointProcess (periodic, cc)", 75, 600
         )
@@ -41,11 +40,14 @@ def extract_voice_quality(samples: np.ndarray, sample_rate: int) -> dict:
 
         return {
             "available": True,
+            "scope": "full_recording",
+            "exploratory": True,
             "jitter_local": float(jitter) if np.isfinite(jitter) else None,
             "shimmer_local": float(shimmer) if np.isfinite(shimmer) else None,
             "hnr_db": float(hnr) if np.isfinite(hnr) else None,
             "interpretation_warning": (
-                "Exploratory measurements only. These values require suitable "
+                "Computed on the full recording. Connected speech, pauses and phonetic transitions may limit reliability. "
+                "Prefer stable sustained vowels for perturbation measures. These values require suitable "
                 "voiced material and professional interpretation; they are not "
                 "diagnostic scores."
             )

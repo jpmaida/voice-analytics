@@ -36,6 +36,9 @@ def detect_speech_and_pauses(
         hop_length=hop_length
     )
 
+    # Each label owns one non-overlapping hop, clipped to the signal.
+    keep = np.arange(len(active)) * hop_length < len(samples)
+    active, times, rms_dbfs = active[keep], times[keep], rms_dbfs[keep]
     segments = []
     if len(active):
         start_idx = 0
@@ -49,22 +52,31 @@ def detect_speech_and_pauses(
 
     speech_segments = []
     pause_segments = []
+    unclassified_segments = []
     for is_speech, start, end in segments:
         start_t = float(times[start])
-        end_t = float(times[end] + hop_length / sample_rate)
+        end_t = min(len(samples), (end + 1) * hop_length) / sample_rate
         duration = max(0.0, end_t - start_t)
         item = {"start_seconds": start_t, "end_seconds": end_t, "duration_seconds": duration}
 
-        if is_speech and duration >= min_speech_duration_s:
+        if is_speech and duration + 1e-12 >= min_speech_duration_s:
             speech_segments.append(item)
-        elif (not is_speech) and duration >= min_silence_duration_s:
+        elif (not is_speech) and duration + 1e-12 >= min_silence_duration_s:
             pause_segments.append(item)
+        else:
+            item["energy_state"] = "active" if is_speech else "below_threshold"
+            unclassified_segments.append(item)
 
     speech_time = sum(s["duration_seconds"] for s in speech_segments)
     pause_time = sum(p["duration_seconds"] for p in pause_segments)
     total_time = len(samples) / sample_rate
 
+    unknown_time = sum(s["duration_seconds"] for s in unclassified_segments)
     return {
+        "unclassified_segments": unclassified_segments,
+        "unclassified_seconds": unknown_time,
+        "unclassified_ratio": unknown_time / total_time if total_time else 0.0,
+        "accounting_error_seconds": total_time - speech_time - pause_time - unknown_time,
         "method": "rms_threshold",
         "threshold_dbfs": threshold_dbfs,
         "speech_segments": speech_segments,

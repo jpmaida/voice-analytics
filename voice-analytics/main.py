@@ -2,12 +2,12 @@ import argparse
 from pathlib import Path
 
 from config.settings import SETTINGS, RESULTS_DIR
-from audio.loader import load_audio, save_audio
+from audio.loader import load_audio
 from audio.denoiser import enhance_with_deepfilter, resample_signal
 from audio.vad import detect_speech_and_pauses
 from analysis.acoustic import extract_acoustic_features
 from analysis.voice_quality import extract_voice_quality
-from analysis.metrics import build_summary
+from analysis.metrics import build_summary, compare_branches
 from visualization.plots import create_audio_plots
 from reporting.report import save_json_report
 
@@ -41,85 +41,61 @@ def main():
     )
     original = original_data.samples
 
-    analysis_audio = original.copy()
-    processing = {"denoising_applied": False}
-
-    if args.denoise:
-        print("[2/7] Running DeepFilterNet (first run may download model)...")
-        enhanced, enhanced_sr = enhance_with_deepfilter(
-            input_path=input_path,
-            output_path=output_dir / "enhanced_deepfilter.wav",
-            attenuation_limit_db=SETTINGS.deepfilter_attenuation_limit_db
-        )
-        analysis_audio = resample_signal(
-            enhanced, enhanced_sr, SETTINGS.analysis_sample_rate
-        )
-        processing["denoising_applied"] = True
-        processing["denoiser"] = "DeepFilterNet"
-        processing["enhanced_audio_path"] = str(
-            (output_dir / "enhanced_deepfilter.wav").resolve()
-        )
-    else:
-        print("[2/7] Denoising skipped; using original audio for analysis.")
-
-    print("[3/7] Detecting speech and pauses...")
-    vad = detect_speech_and_pauses(
-        analysis_audio,
-        SETTINGS.analysis_sample_rate,
-        threshold_dbfs=SETTINGS.silence_threshold_dbfs,
-        min_silence_duration_s=SETTINGS.min_silence_duration_s,
-        min_speech_duration_s=SETTINGS.min_speech_duration_s,
-        frame_length_ms=SETTINGS.frame_length_ms,
-        hop_length_ms=SETTINGS.hop_length_ms
-    )
-
-    print("[4/7] Extracting acoustic features (pYIN may take a little while)...")
-    acoustic = extract_acoustic_features(
-        analysis_audio,
-        SETTINGS.analysis_sample_rate,
-        pitch_fmin_hz=SETTINGS.pitch_fmin_hz,
-        pitch_fmax_hz=SETTINGS.pitch_fmax_hz
-    )
-
-    print("[5/7] Estimating optional voice-quality measures...")
-    voice_quality = extract_voice_quality(
-        analysis_audio,
-        SETTINGS.analysis_sample_rate
-    )
-
-    print("[6/7] Creating visualizations...")
-    plots = create_audio_plots(
-        original=original,
-        analysis_audio=analysis_audio,
-        sample_rate=SETTINGS.analysis_sample_rate,
-        vad=vad,
-        output_dir=output_dir
-    )
-
+    sr = SETTINGS.analysis_sample_rate
     audio_info = {
         "source_path": original_data.source_path,
-        "duration_seconds": original_data.duration_seconds,
         "original_sample_rate_hz": original_data.original_sample_rate,
-        "analysis_sample_rate_hz": original_data.sample_rate,
         "original_channel_count": original_data.channels,
-        "processing": processing
+        "analysis_sample_rate_hz": sr,
     }
 
-    report = build_summary(audio_info, acoustic, vad, voice_quality)
-    report["artifacts"] = {
-        "plots": plots,
-        "report_json": str((output_dir / "report.json").resolve())
-    }
+    def analyze_branch(name, samples, processing):
+        print(f"Analyzing {name}...")
+        vad = detect_speech_and_pauses(
+            samples, sr,
+            threshold_dbfs=SETTINGS.silence_threshold_dbfs,
+            min_silence_duration_s=SETTINGS.min_silence_duration_s,
+            min_speech_duration_s=SETTINGS.min_speech_duration_s,
+            frame_length_ms=SETTINGS.frame_length_ms,
+            hop_length_ms=SETTINGS.hop_length_ms,
+        )
+        acoustic = extract_acoustic_features(
+            samples, sr,
+            pitch_fmin_hz=SETTINGS.pitch_fmin_hz,
+            pitch_fmax_hz=SETTINGS.pitch_fmax_hz,
+            pitch_confidence_threshold=SETTINGS.pitch_confidence_threshold,
+            pitch_min_reliable_frames=SETTINGS.pitch_min_reliable_frames,
+        )
+        quality = extract_voice_quality(samples, sr)
+        info = {**audio_info, "duration_seconds": len(samples) / sr,
+                "processing": processing}
+        branch = build_summary(info, acoustic, vad, quality)
+        branch["artifacts"] = {"plots": create_audio_plots(
+            original=original, analysis_audio=samples, sample_rate=sr,
+            vad=vad, output_dir=output_dir / name)}
+        return branch
 
-    print("[7/7] Saving JSON report...")
+    report = {"schema_version": "1.1", "original": analyze_branch(
+        "original", original, {"denoising_applied": False}),
+        "enhanced": None, "comparison": None}
+    if args.denoise:
+        path = output_dir / "enhanced_deepfilter.wav"
+        if path.resolve() == input_path.resolve():
+            raise ValueError("Enhanced output must not overwrite the input.")
+        enhanced, enhanced_sr = enhance_with_deepfilter(
+            input_path=input_path, output_path=path,
+            attenuation_limit_db=SETTINGS.deepfilter_attenuation_limit_db)
+        enhanced = resample_signal(enhanced, enhanced_sr, sr)
+        report["enhanced"] = analyze_branch("enhanced", enhanced, {
+            "denoising_applied": True, "denoiser": "DeepFilterNet",
+            "enhanced_audio_path": str(path.resolve())})
+        report["comparison"] = compare_branches(report["original"], report["enhanced"])
+        report["comparison_notes"] = [
+            "Global descriptive differences, not proof of improved SNR.",
+            "No sample-level alignment has been verified.",
+        ]
     save_json_report(report, output_dir / "report.json")
-
-    print("\nAnalysis completed.")
-    print(f"Output directory: {output_dir.resolve()}")
-    print(f"Estimated pauses: {vad['pause_count']}")
-    print(f"Estimated speech time: {vad['estimated_speech_seconds']:.2f}s")
-    print(f"Estimated pause time: {vad['estimated_pause_seconds']:.2f}s")
-    print(f"Mean estimated F0: {acoustic['pitch_f0_hz']['mean']} Hz")
+    print(f"Analysis completed: {output_dir.resolve()}")
 
 if __name__ == "__main__":
     main()

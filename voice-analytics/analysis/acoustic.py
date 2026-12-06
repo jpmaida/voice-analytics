@@ -7,6 +7,8 @@ def extract_acoustic_features(
     pitch_fmin_hz: float = 65.0,
     pitch_fmax_hz: float = 800.0,
     n_mfcc: int = 13,
+    pitch_confidence_threshold: float = 0.80,
+    pitch_min_reliable_frames: int = 5,
 ) -> dict:
     """Extract descriptive acoustic features from a mono signal.
 
@@ -38,7 +40,9 @@ def extract_acoustic_features(
         hop_length=256
     )
 
-    valid_f0 = f0[np.isfinite(f0)]
+    mask = np.isfinite(f0) & voiced_flag & (voiced_prob >= pitch_confidence_threshold)
+    valid_f0 = f0[mask]
+    enough = len(valid_f0) >= pitch_min_reliable_frames
     peak = float(np.max(np.abs(y))) if len(y) else 0.0
     rms_mean = float(np.sqrt(np.mean(np.square(y)))) if len(y) else 0.0
 
@@ -64,7 +68,16 @@ def extract_acoustic_features(
         "spectral_centroid_hz": summary(centroid),
         "spectral_bandwidth_hz": summary(bandwidth),
         "spectral_rolloff_hz": summary(rolloff),
-        "pitch_f0_hz": summary(valid_f0),
+        "pitch_f0_hz": summary(valid_f0 if enough else []),
+        "pitch_reliability": {
+            "threshold": pitch_confidence_threshold,
+            "minimum_frames": pitch_min_reliable_frames,
+            "total_frames": len(f0),
+            "reliable_frames": len(valid_f0),
+            "reliable_ratio": float(np.mean(mask)) if len(mask) else 0.0,
+            "status": "available" if enough else "insufficient_frames",
+            "voiced_probability_on_estimated_frames": summary(voiced_prob[voiced_flag & np.isfinite(f0)]),
+        },
         "pitch_voiced_frame_ratio": float(np.mean(voiced_flag)) if len(voiced_flag) else None,
         "pitch_voiced_probability": summary(voiced_prob),
         "mfcc": {
