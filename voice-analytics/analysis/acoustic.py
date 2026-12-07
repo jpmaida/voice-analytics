@@ -1,5 +1,6 @@
 import numpy as np
 import librosa
+from analysis.pitch_sensitivity import analyze_pitch
 
 def extract_acoustic_features(
     samples: np.ndarray,
@@ -9,6 +10,8 @@ def extract_acoustic_features(
     n_mfcc: int = 13,
     pitch_confidence_threshold: float = 0.80,
     pitch_min_reliable_frames: int = 5,
+    pitch_thresholds=(0.0, 0.2, 0.4, 0.6, 0.8, 0.9),
+    pitch_min_voiced_fraction: float = 0.2,
 ) -> dict:
     """Extract descriptive acoustic features from a mono signal.
 
@@ -59,7 +62,12 @@ def extract_acoustic_features(
             "max": float(np.max(values)),
         }
 
+    sensitivity = analyze_pitch(f0, voiced_flag, voiced_prob, sample_rate, 256, duration,
+                                pitch_thresholds, pitch_min_reliable_frames, pitch_min_voiced_fraction)
+    voiced_count = int(np.sum(voiced_flag & np.isfinite(f0)))
+    coverage = len(valid_f0) / voiced_count if voiced_count else 0.0
     return {
+        "pitch_sensitivity": sensitivity,
         "duration_seconds": float(duration),
         "peak_amplitude": peak,
         "rms_global": rms_mean,
@@ -75,7 +83,8 @@ def extract_acoustic_features(
             "total_frames": len(f0),
             "reliable_frames": len(valid_f0),
             "reliable_ratio": float(np.mean(mask)) if len(mask) else 0.0,
-            "status": "available" if enough else "insufficient_frames",
+            "status": "insufficient_frames" if not enough else "low_coverage" if coverage < pitch_min_voiced_fraction else "available",
+            "fraction_voiced": coverage,
             "voiced_probability_on_estimated_frames": summary(voiced_prob[voiced_flag & np.isfinite(f0)]),
         },
         "pitch_voiced_frame_ratio": float(np.mean(voiced_flag)) if len(voiced_flag) else None,

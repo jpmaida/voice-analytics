@@ -21,3 +21,7 @@ packaging==23.0
 # Instalar torch e torchaudio da mesma versão é importante.
 torch==2.0.1
 torchaudio==2.0.2
+
+# Neural VAD: ONNX backend; keep existing Torch pins.
+silero-vad==5.1.2
+onnxruntime==1.20.1

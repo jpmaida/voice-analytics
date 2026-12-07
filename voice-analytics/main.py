@@ -1,4 +1,7 @@
 import argparse
+from audio.neural_vad import NeuralVAD
+from analysis.vad_comparison import compare_vads
+from visualization.comparison_plots import create_comparison_plots
 from pathlib import Path
 
 from config.settings import SETTINGS, RESULTS_DIR
@@ -49,6 +52,8 @@ def main():
         "analysis_sample_rate_hz": sr,
     }
 
+    neural = NeuralVAD()
+
     def analyze_branch(name, samples, processing):
         print(f"Analyzing {name}...")
         vad = detect_speech_and_pauses(
@@ -65,17 +70,22 @@ def main():
             pitch_fmax_hz=SETTINGS.pitch_fmax_hz,
             pitch_confidence_threshold=SETTINGS.pitch_confidence_threshold,
             pitch_min_reliable_frames=SETTINGS.pitch_min_reliable_frames,
+            pitch_thresholds=SETTINGS.pitch_thresholds,
+            pitch_min_voiced_fraction=SETTINGS.pitch_min_voiced_fraction,
         )
         quality = extract_voice_quality(samples, sr)
         info = {**audio_info, "duration_seconds": len(samples) / sr,
                 "processing": processing}
         branch = build_summary(info, acoustic, vad, quality)
+        branch["neural_vad"] = neural.detect(samples, sr, SETTINGS.neural_threshold,
+            SETTINGS.neural_min_speech_ms, SETTINGS.neural_min_silence_ms, SETTINGS.neural_pad_ms)
+        branch["vad_comparison"] = compare_vads(branch["timing"], branch["neural_vad"], len(samples)/sr)
         branch["artifacts"] = {"plots": create_audio_plots(
             original=original, analysis_audio=samples, sample_rate=sr,
             vad=vad, output_dir=output_dir / name)}
         return branch
 
-    report = {"schema_version": "1.1", "original": analyze_branch(
+    report = {"schema_version": "1.2", "original": analyze_branch(
         "original", original, {"denoising_applied": False}),
         "enhanced": None, "comparison": None}
     if args.denoise:
@@ -94,6 +104,7 @@ def main():
             "Global descriptive differences, not proof of improved SNR.",
             "No sample-level alignment has been verified.",
         ]
+    report["comparison_plots"] = create_comparison_plots(report, output_dir)
     save_json_report(report, output_dir / "report.json")
     print(f"Analysis completed: {output_dir.resolve()}")
 

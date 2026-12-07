@@ -26,6 +26,13 @@ class AudioSettings:
     pitch_confidence_threshold: float = 0.80
     pitch_min_reliable_frames: int = 5
 
+    neural_threshold: float = 0.5
+    neural_min_speech_ms: int = 100
+    neural_min_silence_ms: int = 250
+    neural_pad_ms: int = 30
+    pitch_thresholds: tuple[float, ...] = (0.0, 0.2, 0.4, 0.6, 0.8, 0.9)
+    pitch_min_voiced_fraction: float = 0.2
+
     # Optional denoising settings
     deepfilter_attenuation_limit_db: float | None = 12.0
 
