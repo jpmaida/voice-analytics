@@ -1,3 +1,9 @@
+from analysis.formants import extract_formants
+from analysis.spectral import extract_spectral
+from analysis.temporal_features import extract_temporal
+from analysis.phonetic_comparison import summarize, compare_phonetic
+from reporting.feature_store import save_features
+from visualization.phonetic_plots import create_phonetic_plots, plot_spectral_comparison
 import argparse
 from audio.neural_vad import NeuralVAD
 from analysis.vad_comparison import compare_vads
@@ -38,6 +44,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     print("[1/7] Loading original audio...")
+    native_data = load_audio(input_path)
     original_data = load_audio(
         input_path,
         target_sr=SETTINGS.analysis_sample_rate
@@ -54,7 +61,9 @@ def main():
 
     neural = NeuralVAD()
 
-    def analyze_branch(name, samples, processing):
+    feature_arrays = {}
+
+    def analyze_branch(name, samples, processing, native, native_sr):
         print(f"Analyzing {name}...")
         vad = detect_speech_and_pauses(
             samples, sr,
@@ -83,10 +92,18 @@ def main():
         branch["artifacts"] = {"plots": create_audio_plots(
             original=original, analysis_audio=samples, sample_rate=sr,
             vad=vad, output_dir=output_dir / name)}
+        arrays, ceiling = extract_formants(native, native_sr, SETTINGS)
+        arrays.update(extract_spectral(samples, sr, native, native_sr, SETTINGS))
+        arrays.update(extract_temporal(arrays['log_mel']))
+        branch['phonetic'] = summarize(arrays, ceiling, native_sr, branch['neural_vad']['speech_segments'])
+        branch['phonetic']['parameters'] = {'analysis_rate_hz': sr, 'window_ms': 25, 'hop_ms': 10, 'mel_bands': 80, 'mfcc_count': 13, 'delta_width': int(arrays['delta_width']), 'formant_time_step': SETTINGS.formant_time_step, 'formant_window_seconds': .025, 'formant_count': 5, 'pre_emphasis_hz': 50}
+        branch['artifacts']['phonetic_features'] = save_features(output_dir / name / 'acoustic_features.npz', arrays)
+        branch['artifacts']['phonetic_plots'] = create_phonetic_plots(arrays, output_dir / name)
+        feature_arrays[name] = arrays
         return branch
 
-    report = {"schema_version": "1.2", "original": analyze_branch(
-        "original", original, {"denoising_applied": False}),
+    report = {"schema_version": "1.3", "original": analyze_branch(
+        "original", original, {"denoising_applied": False}, native_data.samples, native_data.sample_rate),
         "enhanced": None, "comparison": None}
     if args.denoise:
         path = output_dir / "enhanced_deepfilter.wav"
@@ -95,11 +112,14 @@ def main():
         enhanced, enhanced_sr = enhance_with_deepfilter(
             input_path=input_path, output_path=path,
             attenuation_limit_db=SETTINGS.deepfilter_attenuation_limit_db)
+        enhanced_native = enhanced
         enhanced = resample_signal(enhanced, enhanced_sr, sr)
         report["enhanced"] = analyze_branch("enhanced", enhanced, {
             "denoising_applied": True, "denoiser": "DeepFilterNet",
-            "enhanced_audio_path": str(path.resolve())})
+            "enhanced_audio_path": str(path.resolve())}, enhanced_native, enhanced_sr)
         report["comparison"] = compare_branches(report["original"], report["enhanced"])
+        report['phonetic_comparison'] = compare_phonetic(report['original']['phonetic'], report['enhanced']['phonetic'])
+        report['phonetic_comparison']['spectral_plot'] = plot_spectral_comparison(feature_arrays['original'], feature_arrays['enhanced'], output_dir / 'spectral_comparison.png')
         report["comparison_notes"] = [
             "Global descriptive differences, not proof of improved SNR.",
             "No sample-level alignment has been verified.",

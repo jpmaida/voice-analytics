@@ -33,6 +33,9 @@ class AudioSettings:
     pitch_thresholds: tuple[float, ...] = (0.0, 0.2, 0.4, 0.6, 0.8, 0.9)
     pitch_min_voiced_fraction: float = 0.2
 
+    formant_max_frequency: float = 5500.0
+    formant_time_step: float = 0.010
+
     # Optional denoising settings
     deepfilter_attenuation_limit_db: float | None = 12.0
 
