@@ -25,3 +25,7 @@ torchaudio==2.0.2
 # Neural VAD: ONNX backend; keep existing Torch pins.
 silero-vad==5.1.2
 onnxruntime==1.20.1
+
+# ASR (MVP 2.0); independent of PyTorch inference
+faster-whisper==1.1.1
+ctranslate2==4.6.0

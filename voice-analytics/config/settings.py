@@ -39,4 +39,10 @@ class AudioSettings:
     # Optional denoising settings
     deepfilter_attenuation_limit_db: float | None = 12.0
 
+    asr_model: str = "small"
+    asr_device: str = "cpu"
+    asr_compute_type: str = "int8"
+    asr_cpu_threads: int = 4
+    asr_beam_size: int = 5
+
 SETTINGS = AudioSettings()
