@@ -147,7 +147,7 @@ def main():
         from linguistic.asr_comparison import compare
         from reporting.linguistic_report import save_branch
         from visualization.linguistic_plots import timeline
-        report["schema_version"] = "2.0"
+        report["schema_version"] = "2.0.1"
         report["linguistic"] = {"status": "running", "comparison": None}
         save_json_report(report, output_dir / "report.json")
         try:
@@ -161,7 +161,9 @@ def main():
                 print(f"Recognizing {name} with {args.asr_model}...")
                 asr = engine.transcribe(samples, sr)
                 transcriptions[name] = asr
-                report[name]["linguistic"] = save_branch(asr, feature_arrays[name], reference, output_dir / name)
+                report[name]["linguistic"] = save_branch(asr, feature_arrays[name], reference, output_dir / name,
+                    report[name]["neural_vad"]["speech_segments"],
+                    SETTINGS.temporal_overlap_low, SETTINGS.temporal_overlap_high)
                 save_json_report(report, output_dir / "report.json")
             if args.denoise:
                 report["linguistic"]["comparison"] = compare(transcriptions["original"], transcriptions["enhanced"])

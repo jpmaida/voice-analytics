@@ -39,6 +39,9 @@ class AudioSettings:
     # Optional denoising settings
     deepfilter_attenuation_limit_db: float | None = 12.0
 
+    temporal_overlap_low: float = 0.5
+    temporal_overlap_high: float = 0.8
+
     asr_model: str = "small"
     asr_device: str = "cpu"
     asr_compute_type: str = "int8"
