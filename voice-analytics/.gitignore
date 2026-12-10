@@ -1,4 +1,6 @@
 .venv/
+.venv-product/
+.venv-ui/
 __pycache__/
 *.py[cod]
 .pytest_cache/

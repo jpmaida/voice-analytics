@@ -1,31 +1,31 @@
-# Recomendado: Python 3.10 ou 3.11
-# PyTorch CPU (padrão). Para CUDA, veja as instruções no README.md.
+# Leia / Voice Analytics MVP 5.0 - Python 3.11, CPU
 --extra-index-url https://download.pytorch.org/whl/cpu
 
-# Base numérica e processamento de áudio
+# Audio and numerical processing
 numpy==1.26.4
 scipy==1.11.4
 soundfile==0.12.1
 librosa==0.10.2.post1
-
-# Visualização e análise de qualidade vocal
-matplotlib==3.8.4
 praat-parselmouth==0.4.3
+matplotlib==3.8.4
 
-# Redução de ruído com DeepFilterNet
-# DeepFilterNet 0.5.6 requer NumPy < 2.0 e packaging < 25.
-deepfilternet==0.5.6
+# Denoising and VAD
 packaging==23.0
-
-# Versões alinhadas entre si e com o ambiente de DeepFilterNet
-# Instalar torch e torchaudio da mesma versão é importante.
-torch==2.0.1
-torchaudio==2.0.2
-
-# Neural VAD: ONNX backend; keep existing Torch pins.
+deepfilternet==0.5.6
+torch==2.0.1+cpu
+torchaudio==2.0.2+cpu
 silero-vad==5.1.2
 onnxruntime==1.20.1
 
-# ASR (MVP 2.0); independent of PyTorch inference
+# Speech recognition
 faster-whisper==1.1.1
 ctranslate2==4.6.0
+
+# Educational product and technical playground
+streamlit>=1.40,<1.46
+pandas>=2,<3
+plotly>=5.24,<7
+
+# External executables (install separately): espeak-ng, MFA and its models.
+
+python-dotenv
