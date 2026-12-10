@@ -6,6 +6,7 @@ from product.auth import current_principal
 from product.store import Store
 from product.pipeline import analyze
 from product.insights import patterns, observations
+from educational.engine import review_interval
 
 from dotenv import load_dotenv
 
@@ -74,18 +75,21 @@ elif page=='Revisar leitura':
     if hashlib.sha256(raw).hexdigest()!=r['audio_sha256']: st.error('Gravação incompatível.'); st.stop()
     st.write(r['reference']); st.audio(raw,format='audio/wav'); m=db.metrics(e); st.progress((m['correct']+m['incorrect'])/len(r['reference_tokens']),text=f"{m['correct']+m['incorrect']} palavras revisadas")
     signal,sr=sf.read(io.BytesIO(raw),always_2d=True)
-    def play(interval):
+    def play(interval, source="mfa"):
         if interval:
+            if source != 'mfa': st.caption('Localização aproximada. Confirme ouvindo a gravação completa.')
             buf=io.BytesIO(); sf.write(buf,signal[max(0,int(interval[0]*sr)):min(len(signal),int(interval[1]*sr)+1)],sr,format='WAV'); st.audio(buf.getvalue(),format='audio/wav'); st.caption(f'Trecho de {interval[1]-interval[0]:.2f} s')
+        else: st.info('Trecho sem localização segura. Ouça a gravação completa acima.')
     flags={o['id']:o for o in r['occurrences']}; tokens=r['reference_tokens']; keys=[f'word-{i}' for i in range(len(tokens))]; keys=list(flags)+[k for k in keys if k not in flags]
     options={'pending':'A revisar','correct':'Sem divergência','divergence':'Divergência confirmada','uncertain':'Inconclusivo'}
     k=st.selectbox('Palavra ou ocorrência para revisar',keys,format_func=lambda k: ('⚑ ' if k in flags else '')+(flags[k]['expected'] or 'Possível palavra adicional' if k in flags else tokens[int(k.split('-')[1])])+ ' — '+options[d.get(k,{}).get('status','pending')],key=eid+'selection')
     if k in flags:
-        o=flags[k]; st.info('A leitura deste trecho merece conferência. A sinalização não comprova dificuldade.'); play(o['interval'])
+        o=flags[k]; st.info('A leitura deste trecho merece conferência. A sinalização não comprova dificuldade.'); play(o['interval'], o.get('timing_source','mfa'))
     else:
         i=int(k.split('-')[1]); model=r['models']['large-v2']; op=next(x for x in model['operations'] if x['reference_index']==i); j=op['hypothesis_index']
         if j is not None:
-            w=model['words'][j]; play([max(0,w['start']-.2),min(r['duration_seconds'],w['end']+.2)])
+            w=model['words'][j]; interval, source=review_interval([w],r['duration_seconds']); play(interval,source)
+        else: play(None)
     old=d.get(k,{})
     with st.form(eid+k):
         status=st.radio('Sua avaliação',list(options),format_func=options.get,index=list(options).index(old.get('status','pending'))); observed=st.text_input('O que foi lido? (se divergente; use [omissão] quando aplicável)',value=old.get('observed','')); save=st.form_submit_button('Salvar revisão')
@@ -103,6 +107,7 @@ elif page=='Revisar leitura':
     st.subheader('Síntese da atividade'); m=db.metrics(e); st.write(f"{m['correct']} palavras corretas · {m['incorrect']} divergências · {m['unresolved']} pendentes")
     if complete(e): st.metric('Precisão confirmada',f"{m['accuracy']:.1%}"); st.metric('Palavras corretas/min (gravação completa)',f"{m['wcpm']:.1f}")
     else: st.info('Conclua a revisão para obter os indicadores confirmados.')
+    if r.get('pauses_partial'): st.caption('Análise de pausas parcial: alguns trechos não puderam ser localizados com segurança.')
     for p in r['pauses']: st.write(f"Pausa após {p['after']}: {p['seconds']:.2f} s — "+('compatível com a pontuação' if p['punctuation_compatible'] else 'contexto a conferir'))
     st.caption('Não avalia compreensão, hesitações ou autocorreções. Não constitui diagnóstico.')
     lines=['Relatório de leitura',label(e),f"Corretas: {m['correct']}; divergentes: {m['incorrect']}; pendentes: {m['unresolved']}; palavras adicionais a revisar: {m['extra_pending']}"]

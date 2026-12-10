@@ -23,7 +23,7 @@ def intervals(data, name, duration):
 def summarize(data, text, duration):
     words = [r for r in intervals(data,'words',duration) if r['label'].strip() and r['label'] not in ('sil','sp','<eps>')]
     phones = intervals(data,'phones',duration)
-    if not words or not phones:
+    if not words:
         raise ValueError('Empty alignment')
     ops = align(normalize(text).split(), [normalize(w['label']) for w in words])
     for i,w in enumerate(words):

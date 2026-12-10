@@ -16,7 +16,14 @@ def run(args):
     source=Path(args.source).resolve(); out=Path(args.output).resolve()
     if out.exists(): raise ValueError('Use a new output directory')
     out.mkdir(parents=True)
-    report=dict(schema_version='3.0',status='running',dictionary=args.dictionary,acoustic_model=args.model,branches={})
+    report = dict(
+        schema_version='3.0',
+        status='running',
+        dictionary=args.dictionary,
+        acoustic_model=args.model,
+        g2p_model=args.g2p_model,
+        branches={}
+    )
     try:
         report['mfa_version']=subprocess.check_output([args.mfa,'version'],text=True).strip()
         for branch in ('original','enhanced'):
@@ -40,7 +47,26 @@ def run(args):
                     corpus=Path(tmp)/'corpus'; corpus.mkdir(); exported=Path(tmp)/'aligned'
                     sf.write(corpus/'reading.wav',signal,16000,subtype='PCM_16')
                     (corpus/'reading.lab').write_text(normalized+'\n',encoding='utf-8')
-                    cmd=[args.mfa,'align',str(corpus),args.dictionary,args.model,str(exported),'--output_format','json','--clean','--single_speaker','--num_jobs','1']
+                    
+                    cmd = [
+                        args.mfa,
+                        'align',
+                        str(corpus),
+                        args.dictionary,
+                        args.model,
+                        str(exported),
+                        '--output_format', 'json',
+                        '--clean',
+                        '--single_speaker',
+                        '--num_jobs', '1'
+                    ]
+
+                    if args.g2p_model:
+                        cmd.extend([
+                            '--g2p_model_path',
+                            args.g2p_model
+                        ])
+                    
                     with (dest/'mfa.log').open('w',encoding='utf-8') as log:
                         subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True)
                     files=list(exported.rglob('reading.json'))
@@ -56,5 +82,30 @@ def run(args):
         report.update(status='failed',error=str(exc)); raise
     finally: write(out/'report.json',report)
 
-if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('source'); p.add_argument('--audio',required=True); p.add_argument('--output',required=True); p.add_argument('--reference-file'); p.add_argument('--mfa',default='mfa'); p.add_argument('--dictionary',default='portuguese_brazil_mfa'); p.add_argument('--model',default='portuguese_mfa'); run(p.parse_args())
+if __name__ == '__main__':
+
+    p = argparse.ArgumentParser(description=__doc__)
+
+    p.add_argument('source')
+    p.add_argument('--audio', required=True)
+    p.add_argument('--output', required=True)
+    p.add_argument('--reference-file')
+
+    p.add_argument('--mfa', default='mfa')
+
+    p.add_argument(
+        '--dictionary',
+        default='portuguese_brazil_mfa'
+    )
+
+    p.add_argument(
+        '--model',
+        default='portuguese_mfa'
+    )
+
+    p.add_argument(
+        '--g2p-model',
+        default=None
+    )
+
+    run(p.parse_args())

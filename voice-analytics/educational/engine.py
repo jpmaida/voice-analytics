@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import Counter
 from linguistic.normalization import normalize
 from difflib import SequenceMatcher
+from linguistic.temporal_quality import speech_intervals, quality
 
 def read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -11,6 +12,60 @@ def read(path):
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def select_words(aligned, transcription, duration, vad):
+    """Keep token positions; never substitute an unverified timestamp."""
+    tokens = normalize(transcription['text']).split()
+    words = aligned['words']
+    if [normalize(w['label']) for w in words] != tokens:
+        raise ValueError('Sequência de palavras incompatível')
+    previous = 0.0
+    for w in words:
+        a, b = w['start'], w['end']
+        if not (math.isfinite(a) and math.isfinite(b) and
+                0 <= a < min(b,duration) and b <= duration + .001 and a >= previous - 1e-6):
+            raise ValueError('Intervalos inválidos ou sobrepostos')
+        previous = b
+    asr = transcription.get('words', [])
+    exact = [normalize(w['word']) for w in asr] == tokens
+    speech = speech_intervals(vad, duration)
+    # Require an exact one-to-one token mapping and non-overlapping ASR intervals.
+    valid = exact
+    previous = 0.0
+    if exact:
+        for w in asr:
+            a, b = w.get('start'), w.get('end')
+            if not (isinstance(a, (int, float)) and isinstance(b, (int, float))
+                    and math.isfinite(a) and math.isfinite(b)
+                    and 0 <= a <= b <= duration + .001 and a >= previous - 1e-6):
+                valid = False
+                break
+            previous = b
+    result = []
+    for i, w in enumerate(words):
+        item = dict(w)
+        if not w.get('requires_review', True) and w.get('phone_indices'):
+            item.update(timing_source='mfa', start=w['start'], end=min(duration,w['end']))
+        else:
+            item.update(timing_source='unavailable', start=None, end=None,
+                        phone_indices=[], requires_review=True)
+            if valid:
+                a, b = asr[i]['start'], min(duration, asr[i]['end'])
+                if b > a:
+                    q = quality(a,b,speech)
+                    if q['agreement']=='high' and 'internal_non_speech_overlap' not in q['flags']:
+                        item.update(timing_source='asr', start=a, end=b, temporal_quality=q)
+        result.append(item)
+    return result
+
+
+def review_interval(words, duration):
+    available = [w for w in words if w.get('start') is not None and w.get('end') is not None]
+    if not available:
+        return None, 'unavailable'
+    source = 'mfa' if all(w.get('timing_source','mfa')=='mfa' for w in available) and len(available)==len(words) else 'asr'
+    return [max(0,min(w['start'] for w in available)-.2), min(duration,max(w['end'] for w in available)+.2)], source
 
 
 def build(asr_root, mfa_root, audio, g2p_root=None):
@@ -33,7 +88,10 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
         if reference is not None and reference != ta['reference']:
             raise ValueError('Referências diferentes entre modelos')
         reference = ta['reference']
-        duration = float(b['duration_seconds'])
+        current_duration = float(b['duration_seconds'])
+        if duration is not None and abs(duration-current_duration) > .02:
+            raise ValueError('Durações diferentes entre modelos')
+        duration = current_duration
         if not math.isfinite(duration) or duration <= 0 or abs(duration-t['duration_seconds']) > .02:
             raise ValueError('Duração incompatível')
         if normalize(t['text']) != ta['normalized_hypothesis']:
@@ -52,7 +110,7 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
         requires_review = aligned['requires_review']
         tokens_match = expected_tokens == aligned_tokens
 
-        if requires_review or not tokens_match:
+        if not tokens_match:
 
             matcher = SequenceMatcher(
                 None,
@@ -107,11 +165,11 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
                 f'Diagnóstico: {diagnostic_path}'
             )
 
-        if any(not (0 <= w['start'] < w['end'] <= duration+.001) for w in words):
-            raise ValueError('Intervalos inválidos')
+        vad = ar['original']['neural_vad']['speech_segments']
+        words = select_words(aligned, t, duration, vad)
         ops = ta['word_alignment']
         counts = Counter(o['operation'] for o in ops)
-        span = words[-1]['end']-words[0]['start'] if words else 0
+        span = words[-1]['end']-words[0]['start'] if words and all(w['timing_source']=='mfa' for w in words) else None
         n = len(normalize(reference).split())
         if not n: raise ValueError('Referência vazia')
         g2p = None
@@ -129,24 +187,28 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
     occurrences = []
     for i, token in enumerate(tokens):
         hypotheses, intervals, sounds = {}, [], {}
+        technical_review = False
         for name, model in models.items():
             op = next(o for o in model['operations'] if o['reference_index']==i)
             hypotheses[name] = op['hypothesis']
             j = op['hypothesis_index']
             if j is not None:
-                w = model['words'][j]; intervals.append([w['start'],w['end']])
+                w = model['words'][j]; intervals.append(w)
+                technical_review |= w['timing_source'] != 'mfa'
             if model['g2p']:
                 sounds[name] = [x['candidate_sound_differences'] for x in model['g2p']['word_comparison'] if x['reference_index']==i]
-        if any(h != token for h in hypotheses.values()):
+        if technical_review or any(h != token for h in hypotheses.values()):
+            interval, source = review_interval(intervals, duration)
             occurrences.append(dict(id=f'word-{i}',kind='word',reference_index=i,expected=token,hypotheses=hypotheses,
-                interval=[max(0,min(x[0] for x in intervals)-.2),min(duration,max(x[1] for x in intervals)+.2)] if intervals else None,
+                interval=interval, timing_source=source, technical_review=technical_review,
                 sound_candidates=sounds))
     for name, model in models.items():
         for k,o in enumerate(model['operations']):
             if o['operation']=='insertion':
                 j=o['hypothesis_index']; w=model['words'][j]
+                interval, source = review_interval([w], duration)
                 occurrences.append(dict(id=f'{name}-insertion-{k}',kind='insertion',reference_index=None,expected=None,
-                    hypotheses={name:o['hypothesis']},interval=[max(0,w['start']-.2),min(duration,w['end']+.2)],sound_candidates={}))
+                    hypotheses={name:o['hypothesis']},interval=interval,timing_source=source,technical_review=source!='mfa',sound_candidates={}))
     # Punctuation is recovered from the original reference, not ASR punctuation.
     matches=list(re.finditer(r'[^\W_]+',reference,re.UNICODE))
     punctuation={i:reference[x.end():matches[i+1].start()] for i,x in enumerate(matches[:-1])} if [normalize(x.group()) for x in matches]==tokens else {}
@@ -154,7 +216,9 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
     for left,right in zip(primary['operations'],primary['operations'][1:]):
         i,j=left['hypothesis_index'],right['hypothesis_index']
         if i is None or j is None or j!=i+1: continue
-        w,v=primary['words'][i],primary['words'][j]; gap=v['start']-w['end']
+        w,v=primary['words'][i],primary['words'][j]
+        if w['timing_source']!='mfa' or v['timing_source']!='mfa': continue
+        gap=v['start']-w['end']
         if gap < .15: continue
         ri,rj=left['reference_index'],right['reference_index']
         punct=bool(ri is not None and rj==ri+1 and re.search(r'[,;:.!?]',punctuation.get(ri,'')))
@@ -166,6 +230,8 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
             if ts[i]==ts[i-1]: behavior.append(dict(model=name,kind='adjacent_repetition_candidate',word=ts[i],index=i))
     return dict(schema_version='4.0',reference=reference,reference_tokens=tokens,audio_sha256=sha,duration_seconds=duration,
         models=models,occurrences=occurrences,pauses=pauses,behavior_candidates=behavior,
+        alignment_quality={name:dict(Counter(w['timing_source'] for w in model['words'])) for name,model in models.items()},
+        pauses_partial=any(w['timing_source']!='mfa' for w in primary['words']),
         behavior_limit='Hesitações e autocorreções não avaliadas; ASR pode suprimir eventos.',
         difficulty_patterns='Não avaliado: uma atividade não estabelece recorrência.',
         review={},note='Hipóteses de modelos, não avaliação validada. Áudio original; pausas MFA >= 150 ms (regra exploratória).')
