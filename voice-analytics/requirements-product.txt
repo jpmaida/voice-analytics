@@ -1,7 +1,6 @@
-streamlit>=1.40,<2
+streamlit>=1.40,<1.46
 soundfile>=0.12,<1
 pandas>=2,<3
-
-# Visualização e análise de qualidade vocal
-matplotlib==3.8.4
-praat-parselmouth==0.4.3
+plotly>=5.24,<7
+pyarrow==19.0.1
+python-dotenv>=1,<2
