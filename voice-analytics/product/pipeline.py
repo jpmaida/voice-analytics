@@ -2,13 +2,26 @@
 import os, sys, subprocess, tempfile, json
 from pathlib import Path
 import io, soundfile as sf
+from contextlib import nullcontext
 
 ROOT=Path(__file__).resolve().parents[1]
 def analyze(audio,text):
     info=sf.info(io.BytesIO(audio))
     if info.format!='WAV' or not 0<info.duration<=180 or len(audio)>50*1024*1024: raise ValueError('Use WAV de até 3 minutos e 50 MB.')
     py=os.getenv('LEIA_AI_PYTHON',sys.executable); mfa=os.getenv('LEIA_MFA','mfa')
-    with tempfile.TemporaryDirectory(prefix='leia-') as tmp:
+    debug_dir = os.getenv('LEIA_DEBUG_DIR')
+
+    if debug_dir:
+        base = Path(debug_dir).expanduser().resolve()
+        base.mkdir(parents=True, exist_ok=True)
+
+        workspace = nullcontext(
+            tempfile.mkdtemp(prefix='leia-', dir=base)
+        )
+    else:
+        workspace = tempfile.TemporaryDirectory(prefix='leia-')
+
+    with workspace as tmp:
         p=Path(tmp); wav=p/'audio.wav'; wav.write_bytes(audio); ref=p/'reference.txt'; ref.write_text(text,encoding='utf-8')
         def run(*args):
             with (p/'pipeline.log').open('a') as log:

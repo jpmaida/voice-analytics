@@ -3,7 +3,7 @@ import json, hashlib, re, math
 from pathlib import Path
 from collections import Counter
 from linguistic.normalization import normalize
-
+from difflib import SequenceMatcher
 
 def read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -38,10 +38,75 @@ def build(asr_root, mfa_root, audio, g2p_root=None):
             raise ValueError('Duração incompatível')
         if normalize(t['text']) != ta['normalized_hypothesis']:
             raise ValueError('Transcrição incompatível')
-        aligned = read(m/'original/hypothesis/alignment.json')
+
+        aligned = read(m / 'original/hypothesis/alignment.json')
         words = aligned['words']
-        if aligned['requires_review'] or [normalize(w['label']) for w in words] != normalize(t['text']).split():
-            raise ValueError('Alinhamento de hipótese incompatível: '+model)
+
+        expected_tokens = normalize(t['text']).split()
+
+        aligned_tokens = [
+            normalize(w['label'])
+            for w in words
+        ]
+
+        requires_review = aligned['requires_review']
+        tokens_match = expected_tokens == aligned_tokens
+
+        if requires_review or not tokens_match:
+
+            matcher = SequenceMatcher(
+                None,
+                expected_tokens,
+                aligned_tokens,
+                autojunk=False
+            )
+
+            differences = []
+
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+
+                if tag == 'equal':
+                    continue
+
+                differences.append({
+                    'operation': tag,
+                    'asr_indices': [i1, i2],
+                    'mfa_indices': [j1, j2],
+                    'asr_tokens': expected_tokens[i1:i2],
+                    'mfa_tokens': aligned_tokens[j1:j2]
+                })
+
+            diagnostic = {
+                'model': model,
+                'requires_review': requires_review,
+                'tokens_match': tokens_match,
+                'asr_word_count': len(expected_tokens),
+                'mfa_word_count': len(aligned_tokens),
+                'asr_tokens': expected_tokens,
+                'mfa_tokens': aligned_tokens,
+                'differences': differences
+            }
+
+            diagnostic_path = m / 'alignment_diagnostic.json'
+
+            diagnostic_path.write_text(
+                json.dumps(
+                    diagnostic,
+                    ensure_ascii=False,
+                    indent=2
+                ),
+                encoding='utf-8'
+            )
+
+            raise ValueError(
+                f'Alinhamento de hipótese incompatível: {model}. '
+                f'requires_review={requires_review}; '
+                f'tokens_match={tokens_match}; '
+                f'ASR={len(expected_tokens)} palavras; '
+                f'MFA={len(aligned_tokens)} palavras. '
+                f'Diagnóstico: {diagnostic_path}'
+            )
+
         if any(not (0 <= w['start'] < w['end'] <= duration+.001) for w in words):
             raise ValueError('Intervalos inválidos')
         ops = ta['word_alignment']

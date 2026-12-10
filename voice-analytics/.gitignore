@@ -11,3 +11,4 @@ samples/*
 enhance.log
 .vscode/
 .leia-debug/
+.leia-data/
