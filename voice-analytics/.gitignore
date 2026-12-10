@@ -10,3 +10,4 @@ samples/*
 !samples/.gitkeep
 enhance.log
 .vscode/
+.leia-debug/
