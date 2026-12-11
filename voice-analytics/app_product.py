@@ -1,3 +1,4 @@
+from i18n import initialize, error_message
 import os
 import streamlit as st
 from dotenv import load_dotenv
@@ -8,10 +9,11 @@ from ui.navigation import menu
 from ui.pages import home,manage,new_evaluation,review,dashboard
 
 load_dotenv()
-st.set_page_config(page_title='LêIA Sergipe | Espaço pedagógico',page_icon='📖',layout='wide')
+st.set_page_config(page_title='LêIA Sergipe',page_icon='📖',layout='wide')
+initialize()
 apply()
 try: db=Store(os.getenv('LEIA_DATA_DIR','.leia-data'),current_principal())
-except RuntimeError as exc: st.error(str(exc)); st.stop()
+except RuntimeError as exc: st.error(error_message(exc)); st.stop()
 st.session_state.setdefault('page','Início')
 menu(db)
 page=st.session_state.page
